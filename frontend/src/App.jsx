@@ -19,12 +19,15 @@ function App() {
     setResponse(null);
 
     try {
-      const url = `http://localhost:8000/auto-recommend?did=${DID}&wid=${WID}&eid=${PART_STUDIO_EID}&instruction=${encodeURIComponent(instruction)}`;
-      const res = await fetch(url);
+      const res = await fetch("http://localhost:8000/assistant", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ did: DID, wid: WID, eid: PART_STUDIO_EID, instruction })
+      });
       const data = await res.json();
       setResponse(data);
     } catch (error) {
-      setResponse({ found: false, message: "Backend error." });
+      setResponse({ response_type: "recommendation", found: false, message: "Backend error." });
     } finally {
       setLoading(false);
     }
@@ -101,20 +104,74 @@ function App() {
       </div>
 
       {/* Main Result Area */}
-      {response && !response.found && (
+      {response && (response.response_type === 'unknown' || (response.response_type === 'recommendation' && !response.found)) && (
         <div style={{
-          backgroundColor: '#ffebee', 
-          color: '#c62828', 
-          padding: '15px', 
-          borderRadius: '8px', 
+          backgroundColor: '#ffebee',
+          color: '#c62828',
+          padding: '15px',
+          borderRadius: '8px',
           border: '1px solid #ef9a9a',
           marginTop: '20px'
         }}>
-          <strong>Error:</strong> {response.message}
+          <strong>{response.response_type === 'unknown' ? "Not sure what you meant:" : "Error:"}</strong> {response.message}
         </div>
       )}
 
-      {response && response.found && (
+      {response && response.response_type === 'completeness' && (
+        <div style={{backgroundColor:'#2d2d2d', padding:'25px', borderRadius:'12px', border:'1px solid #444', animation: 'fadeIn 0.5s ease'}}>
+          <div style={{color:'#888', textTransform:'uppercase', fontSize:'12px', fontWeight:'bold', marginBottom:'20px', letterSpacing:'1px'}}>
+            Data Completeness — {response.assembly_name}
+          </div>
+          <p style={{color:'#ddd', lineHeight:'1.6', marginTop:0}}>{response.summary}</p>
+          <div style={{marginTop:'20px', paddingTop:'20px', borderTop:'1px solid #444'}}>
+            <div style={{fontSize:'13px', color:'#e57373', fontWeight:'bold', marginBottom:'8px'}}>
+              Missing material ({response.missing_material.length})
+            </div>
+            <ul style={{paddingLeft:'20px', margin:0, color:'#ddd', lineHeight:'1.8'}}>
+              {response.missing_material.map((name, i) => <li key={i}>{name}</li>)}
+            </ul>
+          </div>
+          <div style={{marginTop:'20px', paddingTop:'20px', borderTop:'1px solid #444'}}>
+            <div style={{fontSize:'13px', color:'#ffb74d', fontWeight:'bold', marginBottom:'8px'}}>
+              Missing standards ({response.missing_standards.length})
+            </div>
+            <ul style={{paddingLeft:'20px', margin:0, color:'#ddd', lineHeight:'1.8'}}>
+              {response.missing_standards.map((name, i) => <li key={i}>{name}</li>)}
+            </ul>
+          </div>
+        </div>
+      )}
+
+      {response && response.response_type === 'impact' && (
+        <div style={{backgroundColor:'#2d2d2d', padding:'25px', borderRadius:'12px', border:'1px solid #444', animation: 'fadeIn 0.5s ease'}}>
+          <div style={{color:'#888', textTransform:'uppercase', fontSize:'12px', fontWeight:'bold', marginBottom:'20px', letterSpacing:'1px'}}>
+            Impact Analysis — {response.standard}
+          </div>
+          <p style={{color:'#ddd', lineHeight:'1.6', marginTop:0}}>{response.summary}</p>
+          <div style={{marginTop:'20px', paddingTop:'20px', borderTop:'1px solid #444'}}>
+            <div style={{fontSize:'13px', color:'#4caf50', fontWeight:'bold', marginBottom:'8px'}}>
+              Directly affected parts ({response.directly_affected.length})
+            </div>
+            <ul style={{paddingLeft:'20px', margin:0, color:'#ddd', lineHeight:'1.8'}}>
+              {response.directly_affected.map((row, i) => (
+                <li key={i}>{row.part} <span style={{color:'#888'}}>({row.material || 'unknown material'})</span></li>
+              ))}
+            </ul>
+          </div>
+          {response.secondary_affected.length > 0 && (
+            <div style={{marginTop:'20px', paddingTop:'20px', borderTop:'1px solid #444'}}>
+              <div style={{fontSize:'13px', color:'#ffb74d', fontWeight:'bold', marginBottom:'8px'}}>
+                Connected parts worth re-checking ({response.secondary_affected.length})
+              </div>
+              <ul style={{paddingLeft:'20px', margin:0, color:'#ddd', lineHeight:'1.8'}}>
+                {response.secondary_affected.map((name, i) => <li key={i}>{name}</li>)}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+
+      {response && response.response_type === 'recommendation' && response.found && (
         <div style={{ display:'grid', gridTemplateColumns: '1fr 1.4fr', gap:'25px', animation: 'fadeIn 0.5s ease' }}>
           
           {/* Left Column: Logic */}

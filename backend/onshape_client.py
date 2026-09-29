@@ -130,6 +130,19 @@ class OnshapeClient:
             print(f"Analysis error: {e}")
             return None
 
+    def get_assembly_data(self, did, wid, eid):
+        path = f"/api/assemblies/d/{did}/w/{wid}/e/{eid}"
+        hdrs = self._make_headers("GET", path)
+        try:
+            r = requests.get(f"{self.base_url}{path}", headers=hdrs)
+            if r.status_code == 200:
+                return r.json()
+            print(f"Failed to fetch assembly data: {r.status_code} - {r.text[:150]}")
+            return None
+        except Exception as e:
+            print(f"Error fetching assembly data: {e}")
+            return None
+
     def find_template_in_assembly(self, did, wid, eid, keywords):
         print(f"Searching assembly for template part matching: {keywords}")
         path = f"/api/assemblies/d/{did}/w/{wid}/e/{eid}"

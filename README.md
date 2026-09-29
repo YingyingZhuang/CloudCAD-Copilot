@@ -4,25 +4,27 @@
 > Combines geometric analysis with engineering knowledge for intelligent recommendations.
 
 ## Overview
-CloudCAD-Copilot is a "proof-of-concept" agent designed to bridge the gap between natural language commands and CAD geometric constraints. It leverages **LLMs for intent extraction** and **geometric clustering algorithms** to intelligently identify, select, and insert standard parts (e.g., ISO Screws) into the correct locations within an Onshape assembly.
+CloudCAD-Copilot is a "proof-of-concept" agent designed to bridge the gap between natural language commands and CAD geometric constraints. It leverages **LLMs for intent extraction and reasoning**, grounded in a **knowledge graph of the real assembly**, to intelligently identify, select, and insert standard parts (e.g., ISO Screws) into the correct locations within an Onshape assembly.
 
 > **Status:** Prototype Complete
 > **Goal:** Eliminate manual lookups for ISO/ASME standard parts in mold design.
 
 ## Project Aims
-- Hole Clustering: Implemented DBSCAN algorithm to group geometric features.
-- Logic Engine: Built engineering reasoning engine based on ISO standards.
-- Integration: Currently testing with real Onshape API (moving from mock data).
-- UI: Streamlit interface for visualization.
+- Hole Detection: Find and measure hole features directly from real CAD geometry.
+- Logic Engine: Ground engineering recommendations in ISO standards and the part's real data, not fixed rules.
+- Integration: Connected end-to-end to the real Onshape API (no mock data).
+- UI: A React web interface for entering commands and reviewing results.
 
 ## Core Capabilities(MVP)
-This engineering judgment assistant goes beyond simple commands. It understands:
-- Natural Language Input: Accepts instructions like insert screw for top die shoe and identifies the target part automatically.
-- Contextual Targeting: Filters geometry by part name so only holes on the specified component are analysed.
-- Feature Recognition: Distinguishes ø8mm dowel pin holes from ø9mm screw clearance holes using diameter thresholds.
-- Standard Recommendation: Maps detected geometry to the correct ISO standard (It sets the rules: ISO 8734 for pins, ISO 4762 for screws).
-- Engineering Calculation: Automatically calculates optimal fastener length based on plate thickness (e.g., Pin Length = Plate Thickness + 5mm).
-- Batch Insert: Clones a seed fastener already in the assembly and inserts copies into all detected hole positions.
+One command box understands three different kinds of requests, and figures out which one you mean without you having to pick a mode:
+
+**1. Insert a standard part** — say *"insert screw for top die shoe"* and it will find the part you mean, look only at that part's holes, tell dowel-pin holes (≈8mm) apart from screw-clearance holes (≈9mm) by their real measured diameter, recommend a fastener standard/size/length/material based on that specific part's real material and any standards it already conforms to, then clone an existing seed screw and batch-insert it into every detected hole.
+
+**2. Check what's missing** — say *"which parts are missing data"* and it scans the whole assembly for parts that don't have a material or a standard recorded yet, the kind of gap that's easy to miss once an assembly has more than a handful of parts.
+
+**3. Check the impact of a change** — say *"what happens if I change ISO 286"* and it traces every part that conforms to that standard, then checks which other parts are physically connected to those, since a connected part may need re-checking even if it doesn't carry the same standard.
+
+All three are grounded in the same real assembly data, synced from Onshape into a small knowledge graph — so answers come from the actual document, not a guess.
   
 ---
 ## Demo
@@ -36,6 +38,29 @@ Then click "Insert" button, it will insert screws assembly.
 ![Semantic Filtering Success](assets/demo_assembly.png)
 
 ## Progress Log
+### Phase 10: One Command Box, Three Capabilities
+**Objective:** Let the same input field handle more than one kind of request, without making the user pick a mode first.
+* **Intent classification:** Before doing anything else, a quick LLM call reads the instruction and decides whether the user wants a part inserted, a data-completeness check, or an impact analysis, then hands off to whichever logic actually handles it.
+* **One shared entry point:** `POST /assistant` ties the insert flow, the completeness check, and the impact analysis together behind a single endpoint, so the frontend never has to know these are three separate features underneath.
+* **Frontend caught up:** `App.jsx` now shows a different result panel depending on which capability answered. The original insert flow looks exactly the same as before; the two new ones got their own panels in the same dark theme.
+
+### Phase 9: Two New Questions the Assistant Can Answer
+**Objective:** Use the same knowledge graph for two real questions that come up in mold design, not just picking a fastener.
+* **Data completeness check:** `GET /data-completeness` looks through the graph and lists which parts are still missing a material or a recorded standard.
+* **Change-impact analysis:** `POST /impact-analysis` answers "what does changing this standard actually touch?" — it finds every part conforming to a standard, then checks which other parts are physically connected to those, since a connected part might need a second look even if it doesn't carry the same standard.
+
+### Phase 8: The Fastener Recommendation Actually Thinks Now
+**Objective:** Stop guessing which part the user means from a fixed list of keywords, and stop recommending the same fastener regardless of what part it's for.
+* **Matching real part names, not a fixed list:** Instead of a hand-maintained keyword dictionary, the assistant pulls the actual list of part names straight from the knowledge graph and checks whether the instruction mentions one of them directly — fast, and it never goes stale when parts get added or renamed.
+* **LLM as a fallback, not the first guess:** Testing showed an LLM asked to do this matching on its own wasn't reliably consistent — it would sometimes get thrown off by action words like "insert" or "screw" and answer "no match" even when the part was clearly named. So the LLM only gets called when the direct match fails or is ambiguous between more than one part.
+* **Recommendation grounded in the part's real data:** Before recommending a fastener, the backend looks up that part's actual material and any standards it already conforms to in the graph, and has the LLM reason from that — so a stainless part and a tool-steel part get different, appropriate answers instead of the same fixed one.
+
+### Phase 7: Knowledge Graph + Natural-Language Querying
+**Objective:** Add a real LLM reasoning layer on top of a persistent, queryable model of the assembly structure.
+* **Neo4j Knowledge Graph:** `backend/graph_client.py` syncs assembly structure (parts, containment, quantities) from the Onshape API into a Neo4j property graph using `MERGE`-based upserts, exposed via `POST /sync-graph`.
+* **Text-to-Cypher:** `POST /query-graph` uses GPT-4o-mini to translate natural-language questions (e.g. "which parts conform to ISO 286?") into Cypher queries, executed against the graph. This is the project's first real LLM reasoning step, as distinct from the rule-based matching in Phase 5.
+* **Guardrail:** Generated queries are checked against a write-keyword blocklist (CREATE/MERGE/DELETE/SET/REMOVE/DROP/CALL) before execution, since LLM-generated Cypher is untrusted input.
+
 ### Phase 6: Batch Insert & Full Pipeline Closure
 **Objective:** Close the loop from geometry detection to actual CAD modification.
 * **Batch Insert Engine:**  scans the assembly for an existing M8 screw as a seed template, then clones and inserts it for each detected hole.
@@ -45,12 +70,11 @@ Then click "Insert" button, it will insert screws assembly.
 * **Deduplication:** Python-side deduplication groups cylindrical faces by coordinate (1e-4 m precision) to avoid double-counting top and bottom faces of the same hole.
 
 
-### Phase 5: Generative AI Integration
-**Objective:** Replace hard-coded logic with an LLM for intent understanding and dynamic reasoning.
-* **OpenAI API:** Integrated GPT-3.5-turbo to process natural language instructions.
-* **Prompt Engineering:** Designed a "Chain-of-Thought" prompt that forces the AI to output valid JSON and perform stack-up calculations (e.g., 35mm + 15mm + 15mm = 65mm).
-* **Semantic Filtering:** Implemented a Python-side pre-processor to filter geometric data based on user keywords (e.g., "Top" filters for "Top Die Shoe"), solving the "Hallucination" problem of LLMs counting irrelevant holes.
-* **Hybrid Architecture:** Established a "Python Eyes + AI Brain" workflow where Python handles precise measurement (Facts) and AI handles intent reasoning (Logic).
+### Phase 5: Semantic Filtering & Context Reasoning
+**Objective:** Make part/hole targeting context-aware without requiring exact CAD names.
+* **Keyword-Based Intent Matching (original version, superseded in Phase 8):** A hand-maintained `PART_NAME_MAP` in `main.py` mapped natural-language phrases (e.g. "top die", "punch backing") to exact Onshape part names — a rule-based matcher, not an LLM call. This was replaced once the knowledge graph existed to check names against instead of a fixed dictionary — see Phase 8.
+* **Semantic Filtering:** Python-side pre-processor filters geometric data based on the matched part name (e.g. "Top" filters for "Top Die Shoe"), avoiding the problem of having to ask an LLM to count irrelevant holes.
+* **Hybrid Architecture:** "Python Eyes + Rule Engine" workflow — Python handles precise measurement (Facts), the rule engine handles intent matching and ISO-standard mapping (Logic). See Phase 7 and Phase 8 for where LLM reasoning actually enters the project.
 
 ![Semantic Filtering Success](assets/demo_semantic_filtering.png)
 
@@ -108,12 +132,14 @@ Then click "Insert" button, it will insert screws assembly.
 - **Frontend:** React, Vite, CSS3
 - **Backend:** Python, FastAPI
 - **Core Intelligence:** Onshape REST API, FeatureScript
-- **AI Engine:** OpenAI API (GPT-4o)
-- 
+- **Knowledge Graph:** Neo4j (assembly structure, materials, standards)
+- **AI Engine:** OpenAI API (GPT-4o-mini)
+
 | Component | Description |
 | :--- | :--- |
-| Core Intelligence | Geometric clustering + Engineering rules, which analyzes spatial data. |
-| Backend Logic | FastAPI server handling semantic filtering and context reasoning. |
+| Core Intelligence | Geometric analysis + engineering rules, which analyzes spatial data. |
+| Backend Logic | FastAPI server handling intent classification, semantic filtering, and context reasoning. |
+| Knowledge Graph | Neo4j graph mirroring the real assembly, used to ground every recommendation in the part's actual data. |
 | Frontend UI | React application providing a "Virtual Panel" and navigation steps. |
 | Onshape Integration | Hybrid approach: Using FeatureScript for geometry extraction and REST API for data retrieval. |
 
@@ -126,6 +152,7 @@ CAD-Copilot/
 ├── backend/                # FastAPI Server (The Brain)
 │   ├── main.py             # Context reasoning & API endpoints
 │   ├── onshape_client.py   # Secure API wrapper (HMAC auth)
+│   ├── graph_client.py     # Neo4j sync + text-to-Cypher querying
 │   └── config.py           # Environment variables
 ├── frontend/               # React Application (The Face)
 │   ├── src/App.jsx         # UI Logic & Virtual Panel component
@@ -143,6 +170,7 @@ CAD-Copilot/
 * Node.js & npm
 * Python 3.x
 * An Onshape account with API keys
+* Neo4j Desktop (or any reachable Neo4j instance) — the knowledge-graph features won't work without one running
 
 ### Step 1: Start the Backend
 ```bash
@@ -150,14 +178,20 @@ cd backend
 python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
-#Create a .env file in the backend directory and add your API keys:
+#Create a .env file in the backend directory and add your keys:
 ONSHAPE_ACCESS_KEY=your_access_key
 ONSHAPE_SECRET_KEY=your_secret_key
 OPENAI_API_KEY=your_openai_key
+NEO4J_URI=bolt://localhost:7687
+NEO4J_USER=neo4j
+NEO4J_PASSWORD=your_neo4j_password
 #Start the server:
 python3 -m uvicorn main:app --reload
 ```
-### Step 2:Start the Frontend 
+### Step 2: Sync the assembly into the graph (one-time, or whenever the CAD data changes)
+With the backend running, call `POST /sync-graph` once (via the `/docs` page FastAPI generates automatically) with the document's `did`/`wid`/`eid` and an `assembly_name`. This pulls the current part list from Onshape into Neo4j — the completeness check, impact analysis, and part-matching all read from this synced copy, not live from Onshape on every request.
+
+### Step 3: Start the Frontend 
 ```bash
 cd frontend
 # Install dependencies (First time only)
@@ -166,10 +200,11 @@ npm install
 npm run dev
 ```
 App runs on: http://localhost:5173
-Type: "insert screw for top die" and click "Execute", then click "Insert" button.
+Type something like "insert screw for top die shoe", "which parts are missing data", or "what happens if I change ISO 286" and click "Execute".
 ## Known Limitations
 
 - **Screw positioning:** Inserted screws currently appear at the assembly origin. Positional placement via POST /occurrences/transform is implemented but depends on Onshape returning a valid occurrence path, which the /instances endpoint does not currently provide in the response body.
-- **Part name matching:** Keyword-based. The PART_NAME_MAP in main.py maps natural language input to exact part names in the target Onshape document.
+- **One assembly at a time:** `PART_STUDIO_EID`, `ASSEMBLY_EID`, and `ASSEMBLY_NAME` in `main.py` are hardcoded to one development document. The same code would work against a different mold's Onshape document, but only after those constants (and the matching ones in `App.jsx`) are changed — there's no way yet to point the assistant at a different assembly from the UI itself.
+- **M8-only:** Fastener recommendation and batch insert currently assume M8 screws and a single seed template. A mold using a different screw size isn't handled yet.
+- **Plate thickness is a placeholder:** Fastener length is calculated from a fixed nominal thickness (`PLATE_THICKNESS_MM = 35`), not a real measurement — the geometry analysis doesn't measure plate depth yet.
 - **Seed template required:** One M8 screw must be manually inserted into the assembly before running batch insert — the system clones this instance.
-- **Document-specific IDs:** PART_STUDIO_EID and ASSEMBLY_EID in main.py are hardcoded to the development document and must be updated for a different Onshape document.
